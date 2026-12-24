@@ -67,15 +67,13 @@ LOG_LEVEL=info
 
 Configured in [src/config/mcp.config.ts](src/config/mcp.config.ts):
 - **GitHub MCP**: Pull request operations, file access
-- **Filesystem MCP**: Local file operations (restricted to PROJECT_ROOT)
+- **ESLint MCP**: Lint and style analysis for changed code
 
 ### Claude Skills
 
 Located in `.claude/skills/`:
 - `javascript-best-practices` - Modern ES patterns, async best practices
-- `typescript-patterns` - TypeScript-specific analysis
-- `python-code-review` - Python idioms and patterns
-- `security-analysis` - OWASP Top 10, secure coding
+- `security-analysis` - Input handling, authorization, sensitive-data, and payment risks
 
 ## Usage
 
@@ -110,7 +108,7 @@ npm run test:watch
 
 ## Output
 
-The system generates a structured JSON report:
+The CLI generates JSON, Markdown, and HTML reports in `reports/`. The JSON follows the `ReviewReport` schema:
 
 ```json
 {

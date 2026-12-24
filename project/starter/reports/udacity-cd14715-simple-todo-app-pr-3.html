@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Code Review Report</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      max-width: 1000px;
+      margin: 0 auto;
+      padding: 24px;
+      background: #f8f9fa;
+      color: #212529;
+    }
+    h1 { color: #2c3e50; border-bottom: 3px solid #3498db; padding-bottom: 12px; }
+    .summary {
+      background: white;
+      padding: 24px;
+      border-radius: 8px;
+      box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+      margin: 24px 0;
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+      gap: 16px;
+    }
+    .metric { text-align: center; }
+    .metric-value { font-size: 2em; font-weight: bold; color: #3498db; }
+    .metric-label { color: #6c757d; font-size: 0.9em; }
+    ul { list-style: none; padding: 0; }
+    li { padding: 12px; margin: 8px 0; border-radius: 4px; background: white; }
+    .rec-critical { border-left: 4px solid #e74c3c; }
+    .rec-high { border-left: 4px solid #f39c12; }
+    .rec-medium { border-left: 4px solid #3498db; }
+    .rec-low { border-left: 4px solid #27ae60; }
+    .priority { font-weight: bold; margin-right: 8px; }
+    .file { background: white; margin: 20px 0; padding: 20px; border-radius: 8px; }
+    .file li { border: 1px solid #e9ecef; }
+    pre { overflow-x: auto; white-space: pre-wrap; background: #f1f3f5; padding: 12px; }
+    .rec-critical .priority { color: #e74c3c; }
+    .rec-high .priority { color: #f39c12; }
+    .rec-medium .priority { color: #3498db; }
+    .rec-low .priority { color: #27ae60; }
+    footer { text-align: center; color: #6c757d; margin-top: 32px; font-size: 0.9em; }
+  </style>
+</head>
+<body>
+  <h1>🔍 Code Review Report: udacity/cd14715-simple-todo-app#3</h1>
+
+  <div class="summary">
+    <div class="metric">
+      <div class="metric-value">52</div>
+      <div class="metric-label">Overall Score</div>
+    </div>
+    <div class="metric">
+      <div class="metric-value">1</div>
+      <div class="metric-label">Files Reviewed</div>
+    </div>
+    <div class="metric">
+      <div class="metric-value">0</div>
+      <div class="metric-label">Critical Issues</div>
+    </div>
+    <div class="metric">
+      <div class="metric-value">7</div>
+      <div class="metric-label">Tests Needed</div>
+    </div>
+    <div class="metric">
+      <div class="metric-value">3</div>
+      <div class="metric-label">Refactorings</div>
+    </div>
+  </div>
+
+  <h2>🎯 Top Recommendations</h2>
+  <ul>
+      <li class="rec-critical">
+        <span class="priority">[CRITICAL]</span>
+        <strong>Payment authorization</strong>: Add automated tests for payment success/failure and ensure feature access is granted only for active subscriptions containing the requested feature.
+        <br><small>Files: src/premium.ts</small>
+      </li>
+
+      <li class="rec-high">
+        <span class="priority">[HIGH]</span>
+        <strong>Payment input correctness</strong>: Correct expiry-month boundary handling and validate card/CVV formats using an appropriate payment provider rather than length-only checks.
+        <br><small>Files: src/premium.ts</small>
+      </li>
+
+      <li class="rec-medium">
+        <span class="priority">[MEDIUM]</span>
+        <strong>Failure observability</strong>: Distinguish declined charges from database/provider errors instead of silently converting all failures into false.
+        <br><small>Files: src/premium.ts</small>
+      </li>
+    </ul>
+
+  <h2>📁 File Details</h2>
+
+      <section class="file">
+        <h3>src/premium.ts</h3>
+        <p><strong>Quality:</strong> 52/100 ·
+          <strong>Estimated coverage:</strong> 0% ·
+          <strong>Tests present:</strong> No</p>
+        <p>The new payment and subscription paths have no tests. The card checks accept malformed values, expiry handling rejects cards expiring later in the current month, and chargeCard hides infrastructure failures behind a boolean.</p>
+        <h4>Code quality issues (4)</h4>
+        <ul>
+          <li><strong>Line 65 · medium · bug-risk</strong>:
+            Card number validation checks only string length, so non-digit values and numbers failing a checksum are accepted as valid card numbers.<br><strong>Suggested fix:</strong> Validate numeric input and use a payment-provider/tokenization API (or a vetted card validation library) rather than treating a 16-character string as a valid card.</li>
+
+          <li><strong>Line 70 · medium · bug-risk</strong>:
+            CVV validation checks only length and accepts non-numeric values.<br><strong>Suggested fix:</strong> Require the provider-appropriate numeric CVV length and avoid logging or persisting the CVV; preferably delegate payment-detail validation to a PCI-compliant provider.</li>
+
+          <li><strong>Line 84 · medium · bug-risk</strong>:
+            Expiry is represented as the first instant of its month and compared with the current time, so a card expiring in the current month is rejected after the first day.<br><strong>Suggested fix:</strong> Compare against the end of the expiry month, for example by constructing the first instant of the following month and treating the card as valid while `now &lt; nextMonth`.</li>
+
+          <li><strong>Line 123 · low · maintainability</strong>:
+            chargeCard catches every database error, logs it, and returns false, discarding the cause and making operational failures indistinguishable from a declined payment.<br><strong>Suggested fix:</strong> Return a typed payment result that distinguishes decline from provider/database failure, or rethrow unexpected database errors with context for the caller to handle.</li>
+        </ul>
+        <h4>Untested paths (8)</h4>
+        <ul>
+          <li><strong>processPremiumPayment (line 27) · critical priority</strong>:
+            Payment validation, underpayment, declined charge, successful subscription upgrade, and database failure branches are all untested.<br><strong>Suggested test:</strong> Mock the database/provider and assert invalid details and underpayment reject without charging, declines do not upgrade, and a successful charge upgrades exactly once.</li>
+
+          <li><strong>validatePaymentDetails card number and CVV (lines 65-72) · high priority</strong>:
+            Length boundaries and non-digit input are not tested.<br><strong>Suggested test:</strong> Test 15/16/17-character card numbers, 2/3/4/5-character CVVs, and same-length alphabetic values; assert malformed values are rejected.</li>
+
+          <li><strong>validatePaymentDetails expiry handling (lines 75-85) · high priority</strong>:
+            Expiry format, past month, current month, and future month boundaries have no coverage.<br><strong>Suggested test:</strong> With a fixed clock, assert malformed dates and prior months fail, the current expiry month remains valid until it ends, and a future month passes.</li>
+
+          <li><strong>calculateSubscriptionPrice (line 95) · high priority</strong>:
+            Tier price, tax, and processing-fee calculations are untested and directly determine customer charges.<br><strong>Suggested test:</strong> Assert premium and enterprise totals against independently calculated expected values, including the intended currency rounding rule.</li>
+
+          <li><strong>chargeCard (line 115) · high priority</strong>:
+            The persisted last four digits, successful write result, and database-error path are untested.<br><strong>Suggested test:</strong> Assert only the card&#39;s final four digits and computed amount are inserted; reject/throw on a mocked database failure according to the chosen typed error contract.</li>
+
+          <li><strong>upgradeUserSubscription (line 133) · high priority</strong>:
+            Premium versus enterprise feature sets, one-year expiration, and upsert parameters are untested.<br><strong>Suggested test:</strong> Freeze time and assert each tier stores the exact features, tier, and one-year validity in the parameterized upsert.</li>
+
+          <li><strong>hasFeatureAccess (line 150) · critical priority</strong>:
+            Missing subscription, expired subscription, included feature, excluded feature, and malformed persisted JSON all affect authorization and are untested.<br><strong>Suggested test:</strong> Mock subscription rows for each case and assert access is granted only for an unexpired subscription containing the requested feature.</li>
+
+          <li><strong>getUserSubscription (line 175) · high priority</strong>:
+            The empty result and row mapping/JSON decoding branches are untested.<br><strong>Suggested test:</strong> Assert no rows returns null and a row maps userId, tier, Date, and features correctly; define expected behavior for malformed feature JSON.</li>
+        </ul>
+        <h4>Refactoring suggestions (3)</h4>
+        <ul>
+          <li><strong>simplify · high impact · validatePaymentDetails expiry check (lines 81-84)</strong>:
+            Compare expiry at month granularity instead of comparing the first day of the month with the current timestamp.
+            <pre><code>Before: const expiryDateObj = new Date(2000 + parseInt(year), parseInt(month) - 1);
+if (expiryDateObj &lt; new Date()) return false;
+After: const nextMonth = new Date(2000 + Number(year), Number(month), 1);
+if (Date.now() &gt;= nextMonth.getTime()) return false;</code></pre>
+            <strong>Benefits:</strong> Correctly accepts a card through its printed expiry month and makes the boundary straightforward to test.</li>
+
+          <li><strong>extract-function · medium impact · calculateSubscriptionPrice (lines 95-108)</strong>:
+            Move tier prices and fee policy into a named pricing configuration and isolate currency rounding.
+            <pre><code>Before: const PRICING = { premium: 9.99, enterprise: 49.99 };
+const tax = basePrice * 0.08;
+const fee = basePrice * 0.029;
+return basePrice + tax + fee;
+After: const pricing = { premium: 999, enterprise: 4999 } as const;
+function totalCents(baseCents: number): number {
+  return Math.round(baseCents * (1 + TAX_RATE + PROCESSING_FEE));
+}</code></pre>
+            <strong>Benefits:</strong> Centralizes tier policy and uses integer cents to avoid floating-point currency drift.</li>
+
+          <li><strong>pattern-improvement · high impact · processPremiumPayment and chargeCard (lines 27-54, 115-127)</strong>:
+            Represent payment outcomes explicitly instead of collapsing provider declines and operational errors into a boolean.
+            <pre><code>Before: async function chargeCard(...): Promise&lt;boolean&gt; {
+  try { await db.query(...); return true; }
+  catch (error) { console.error(error); return false; }
+}
+After: type ChargeResult = { status: &#39;succeeded&#39; } | { status: &#39;declined&#39; };
+async function chargeCard(...): Promise&lt;ChargeResult&gt; {
+  await paymentProvider.charge(...);
+  return { status: &#39;succeeded&#39; };
+}</code></pre>
+            <strong>Benefits:</strong> Lets callers handle a normal decline separately from infrastructure failures and supports a real payment-provider boundary.</li>
+        </ul>
+      </section>
+
+
+  <footer>
+    Generated at 2026-12-24T06:45:00.000Z • Duration: 0ms
+  </footer>
+</body>
+</html>

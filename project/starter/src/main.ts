@@ -1,49 +1,70 @@
 import * as dotenv from 'dotenv';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { CodeReviewOrchestrator } from './orchestrator.js';
+import { ReportGenerator } from './utils/report-generator.js';
 
-// Load environment variables
 dotenv.config();
 
-/**
- * Main entry point for the Claude Multi-Agent Code Review System
- * Usage: npm run dev <owner> <repo> <pr-number>
- */
-async function main() {
-  const [owner, repo, prStr] = process.argv.slice(2);
+export function parseArguments(args: string[]): { owner: string; repo: string; prNumber: number } {
+  if (args.length !== 3) {
+    throw new Error('Usage: npm start -- <owner> <repo> <pr-number>');
+  }
+  const [owner, repo, prString] = args;
+  if (!owner || !repo || !prString) {
+    throw new Error('Owner, repository, and pull request number are required.');
+  }
+  if (!/^[A-Za-z0-9_.-]+$/.test(owner) || !/^[A-Za-z0-9_.-]+$/.test(repo)) {
+    throw new Error('Owner and repository must be valid GitHub names.');
+  }
+  if (!/^[1-9]\d*$/.test(prString)) {
+    throw new Error('Pull request number must be a positive integer.');
+  }
+  return { owner, repo, prNumber: Number(prString) };
+}
 
-  // TODO: Validate command line arguments
-  // - Check if owner, repo, and prStr are provided
-  // - Convert prStr to number and validate it's a valid integer
-  // - Exit with error message if validation fails
+function validateEnvironment(): { model: string; projectRoot: string } {
+  const hasAnthropicCredentials = Boolean(process.env.ANTHROPIC_API_KEY);
+  const hasBedrockCredentials = Boolean(process.env.AWS_ACCESS_KEY_ID && process.env.AWS_SECRET_ACCESS_KEY);
+  if (!hasAnthropicCredentials && !hasBedrockCredentials) {
+    throw new Error('Configure ANTHROPIC_API_KEY or both AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY.');
+  }
+  if (hasBedrockCredentials && !process.env.AWS_REGION) {
+    throw new Error('AWS_REGION is required when using AWS Bedrock credentials.');
+  }
 
-  // TODO: Validate authentication (choose ONE method)
-  // Students must have either:
-  //   - ANTHROPIC_API_KEY environment variable, OR
-  //   - AWS_ACCESS_KEY_ID + AWS_SECRET_ACCESS_KEY for Bedrock
-  //
-  // If using AWS Bedrock:
-  //   - Verify AWS_REGION is set
-  //   - Log: "🔐 Using AWS Bedrock authentication"
-  // If using Anthropic API:
-  //   - Log: "🔐 Using Anthropic API authentication"
-  // If neither method is configured:
-  //   - Exit with clear error message showing both options
+  const model = process.env.ANTHROPIC_MODEL?.trim();
+  if (!model) throw new Error('ANTHROPIC_MODEL is required.');
 
-  // TODO: Validate ANTHROPIC_MODEL environment variable
-  // This is REQUIRED for both authentication methods
-  // - For AWS Bedrock: the Bedrock model ID of a supported model
-  // - For Anthropic API: claude-sonnet-5-5
-  // Exit with error if not set
+  console.log(hasBedrockCredentials
+    ? '🔐 Using AWS Bedrock authentication'
+    : '🔐 Using Anthropic API authentication');
+  return { model, projectRoot: process.env.PROJECT_ROOT || process.cwd() };
+}
 
-  console.log('start here', owner, repo, prStr)
+async function main(): Promise<void> {
   try {
-    // TODO: Create orchestrator instance
-    // TODO: Call .reviewPullRequest(owner, repo, prNumber);
-    // TODO: Generate formatted reports using ReportGenerator
-    // Hint: Use ReportGenerator to create Markdown, HTML, and JSON reports
-    // Save reports to 'reports/' directory with appropriate filenames
+    const { owner, repo, prNumber } = parseArguments(process.argv.slice(2));
+    const { model, projectRoot } = validateEnvironment();
+    const orchestrator = new CodeReviewOrchestrator({ model, projectRoot });
+    const report = await orchestrator.reviewPullRequest(owner, repo, prNumber);
+
+    const outputDirectory = join(process.cwd(), 'reports');
+    const baseName = `${owner}-${repo}-pr-${prNumber}`;
+    const generator = new ReportGenerator();
+    await mkdir(outputDirectory, { recursive: true });
+    await Promise.all([
+      writeFile(join(outputDirectory, `${baseName}.json`), generator.generateJSONReport(report), 'utf8'),
+      writeFile(join(outputDirectory, `${baseName}.md`), generator.generateMarkdownReport(report), 'utf8'),
+      writeFile(join(outputDirectory, `${baseName}.html`), generator.generateHTMLReport(report), 'utf8')
+    ]);
+    console.log(`Review complete. Reports saved to ${outputDirectory}/${baseName}.{json,md,html}`);
   } catch (error) {
-    console.error('Error:', error);
+    console.error(`Code review failed: ${error instanceof Error ? error.message : String(error)}`);
+    process.exitCode = 1;
   }
 }
 
-main();
+if (import.meta.url === `file://${process.argv[1]}`) {
+  await main();
+}
