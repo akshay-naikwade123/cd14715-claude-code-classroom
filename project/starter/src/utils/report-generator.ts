@@ -1,5 +1,12 @@
 import { ReviewReport } from '../types/report-types';
 
+const escapeHtml = (value: string): string => value
+  .replace(/&/g, '&amp;')
+  .replace(/</g, '&lt;')
+  .replace(/>/g, '&gt;')
+  .replace(/"/g, '&quot;')
+  .replace(/'/g, '&#39;');
+
 /**
  * Report Generator
  * Converts ReviewReport to various output formats (Markdown, HTML, JSON)
@@ -26,16 +33,16 @@ export class ReportGenerator {
     const formattedFiles = fileReviews.map(review => {
       const { file, codeQuality, testCoverage, refactorings } = review;
 
-      const issueList = codeQuality.issues.slice(0, 3)
-        .map(i => `  - Line ${i.line}: \`${i.severity}\` ${i.description}`)
+      const issueList = codeQuality.issues
+        .map(i => `  - Line ${i.line}: \`${i.severity} / ${i.category}\` ${i.description}\n    - **Suggested fix:** ${i.suggestion}`)
         .join('\n');
 
-      const testList = testCoverage.untestedPaths.slice(0, 2)
-        .map(p => `  - \`${p.location}\` (${p.priority} priority)`)
+      const testList = testCoverage.untestedPaths
+        .map(p => `  - \`${p.location}\` (${p.priority} priority): ${p.reasoning}\n    - **Suggested test:** ${p.suggestedTest}`)
         .join('\n');
 
-      const refactorList = refactorings.suggestions.slice(0, 2)
-        .map(s => `  - **${s.type}**: ${s.description}`)
+      const refactorList = refactorings.suggestions
+        .map(s => `  - **${s.type}** (${s.impact} impact, ${s.location}): ${s.description}\n    - **Before:** \`${s.before}\`\n    - **After:** \`${s.after}\`\n    - **Benefits:** ${s.benefits}`)
         .join('\n');
 
       return `### 📄 \`${file}\`
@@ -44,18 +51,15 @@ export class ReportGenerator {
 
 #### Issues (${codeQuality.issues.length})
 ${issueList || '  None found'}
-${codeQuality.issues.length > 3 ? `\n  *...and ${codeQuality.issues.length - 3} more*` : ''}
 
 #### Test Gaps (${testCoverage.untestedPaths.length})
 ${testList || '  None found'}
-${testCoverage.untestedPaths.length > 2 ? `\n  *...and ${testCoverage.untestedPaths.length - 2} more*` : ''}
 
 #### Refactoring Opportunities (${refactorings.suggestions.length})
-${refactorList || '  None found'}
-${refactorings.suggestions.length > 2 ? `\n  *...and ${refactorings.suggestions.length - 2} more*` : ''}`;
+${refactorList || '  None found'}`;
     }).join('\n\n---\n\n');
 
-    return `# 🔍 Code Review Report
+    return `# 🔍 Code Review Report: ${report.pullRequest.owner}/${report.pullRequest.repo}#${report.pullRequest.number}
 
 ## Summary
 
@@ -89,10 +93,37 @@ ${formattedFiles}
 
     const recList = recommendations.slice(0, 5).map(r => `
       <li class="rec-${r.priority}">
-        <span class="priority">[${r.priority.toUpperCase()}]</span>
-        <strong>${r.category}</strong>: ${r.description}
-        <br><small>Files: ${r.files.join(', ')}</small>
+        <span class="priority">[${escapeHtml(r.priority.toUpperCase())}]</span>
+        <strong>${escapeHtml(r.category)}</strong>: ${escapeHtml(r.description)}
+        <br><small>Files: ${r.files.map(escapeHtml).join(', ')}</small>
       </li>
+    `).join('');
+    const fileDetails = report.fileReviews.map(({ file, codeQuality, testCoverage, refactorings }) => `
+      <section class="file">
+        <h3>${escapeHtml(file)}</h3>
+        <p><strong>Quality:</strong> ${codeQuality.overallScore}/100 ·
+          <strong>Estimated coverage:</strong> ${testCoverage.coverageEstimate}% ·
+          <strong>Tests present:</strong> ${testCoverage.hasTests ? 'Yes' : 'No'}</p>
+        <p>${escapeHtml(codeQuality.summary)}</p>
+        <h4>Code quality issues (${codeQuality.issues.length})</h4>
+        ${codeQuality.issues.length ? `<ul>${codeQuality.issues.map(issue => `
+          <li><strong>Line ${issue.line} · ${escapeHtml(issue.severity)} · ${escapeHtml(issue.category)}</strong>:
+            ${escapeHtml(issue.description)}<br><strong>Suggested fix:</strong> ${escapeHtml(issue.suggestion)}</li>
+        `).join('')}</ul>` : '<p>None found.</p>'}
+        <h4>Untested paths (${testCoverage.untestedPaths.length})</h4>
+        ${testCoverage.untestedPaths.length ? `<ul>${testCoverage.untestedPaths.map(path => `
+          <li><strong>${escapeHtml(path.location)} · ${escapeHtml(path.priority)} priority</strong>:
+            ${escapeHtml(path.reasoning)}<br><strong>Suggested test:</strong> ${escapeHtml(path.suggestedTest)}</li>
+        `).join('')}</ul>` : '<p>None found.</p>'}
+        <h4>Refactoring suggestions (${refactorings.suggestions.length})</h4>
+        ${refactorings.suggestions.length ? `<ul>${refactorings.suggestions.map(suggestion => `
+          <li><strong>${escapeHtml(suggestion.type)} · ${escapeHtml(suggestion.impact)} impact · ${escapeHtml(suggestion.location)}</strong>:
+            ${escapeHtml(suggestion.description)}
+            <pre><code>Before: ${escapeHtml(suggestion.before)}
+After: ${escapeHtml(suggestion.after)}</code></pre>
+            <strong>Benefits:</strong> ${escapeHtml(suggestion.benefits)}</li>
+        `).join('')}</ul>` : '<p>None found.</p>'}
+      </section>
     `).join('');
 
     return `<!DOCTYPE html>
@@ -132,6 +163,9 @@ ${formattedFiles}
     .rec-medium { border-left: 4px solid #3498db; }
     .rec-low { border-left: 4px solid #27ae60; }
     .priority { font-weight: bold; margin-right: 8px; }
+    .file { background: white; margin: 20px 0; padding: 20px; border-radius: 8px; }
+    .file li { border: 1px solid #e9ecef; }
+    pre { overflow-x: auto; white-space: pre-wrap; background: #f1f3f5; padding: 12px; }
     .rec-critical .priority { color: #e74c3c; }
     .rec-high .priority { color: #f39c12; }
     .rec-medium .priority { color: #3498db; }
@@ -140,7 +174,7 @@ ${formattedFiles}
   </style>
 </head>
 <body>
-  <h1>🔍 Code Review Report</h1>
+  <h1>🔍 Code Review Report: ${escapeHtml(report.pullRequest.owner)}/${escapeHtml(report.pullRequest.repo)}#${report.pullRequest.number}</h1>
   
   <div class="summary">
     <div class="metric">
@@ -168,11 +202,14 @@ ${formattedFiles}
   <h2>🎯 Top Recommendations</h2>
   <ul>${recList || '<li>No recommendations at this time.</li>'}</ul>
 
+  <h2>📁 File Details</h2>
+  ${fileDetails || '<p>No changed files were analyzed.</p>'}
+
   <footer>
-    Generated at ${metadata.analyzedAt} • Duration: ${metadata.duration}ms
+    Generated at ${escapeHtml(metadata.analyzedAt)} • Duration: ${metadata.duration}ms
   </footer>
 </body>
-</html>`;
+</html>`.replace(/[ \t]+$/gm, '').trim();
   }
 
   /**

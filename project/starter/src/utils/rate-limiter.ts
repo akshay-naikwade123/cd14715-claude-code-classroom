@@ -1,3 +1,5 @@
+import { ErrorCodes, ReviewError } from './error-handler.js';
+
 /**
  * Rate Limiter for API requests and token usage
  * Prevents exceeding Anthropic API rate limits
@@ -36,11 +38,17 @@ interface RequestRecord {
 export class RateLimiter {
   private config: RateLimiterConfig;
   private requestHistory: RequestRecord[] = [];
+  private activeHistory: RequestRecord[] = [];
   private activeRequests: number = 0;
   private waitQueue: Array<() => void> = [];
 
   constructor(config: Partial<RateLimiterConfig> = {}) {
     this.config = { ...DEFAULT_RATE_LIMITS, ...config };
+    for (const [name, value] of Object.entries(this.config)) {
+      if (!Number.isInteger(value) || value <= 0) {
+        throw new ReviewError(`${name} must be a positive integer`, ErrorCodes.INVALID_CONFIG, { name, value });
+      }
+    }
   }
 
   /**
@@ -55,16 +63,30 @@ export class RateLimiter {
    * @param estimatedTokens - Estimated tokens for this request
    */
   async acquire(estimatedTokens: number = 1000): Promise<void> {
-    // TODO: Implement acquire logic
-    // Steps:
-    // 1. Wait for a concurrent slot if maxConcurrent is reached
-    //    - Use waitForSlot() helper
-    // 2. Wait for rate limit availability
-    //    - Use waitForRateLimit(estimatedTokens) helper
-    // 3. Increment activeRequests
-    // 4. Add a record to requestHistory with current timestamp and estimatedTokens
+    if (!Number.isFinite(estimatedTokens) || estimatedTokens < 0) {
+      throw new ReviewError('Estimated tokens must be a non-negative number', ErrorCodes.INVALID_CONFIG, {
+        estimatedTokens
+      });
+    }
+    if (estimatedTokens > this.config.maxTokensPerMinute) {
+      throw new ReviewError('Request estimate exceeds the configured token limit', ErrorCodes.RATE_LIMITED, {
+        estimatedTokens,
+        maxTokensPerMinute: this.config.maxTokensPerMinute
+      });
+    }
 
-    throw new Error('Not implemented');
+    await this.waitForSlot();
+    try {
+      await this.waitForRateLimit(estimatedTokens);
+      const record = { timestamp: Date.now(), tokens: estimatedTokens };
+      this.requestHistory.push(record);
+      this.activeHistory.push(record);
+    } catch (error) {
+      this.activeRequests -= 1;
+      const next = this.waitQueue.shift();
+      if (next) next();
+      throw error;
+    }
   }
 
   /**
@@ -72,13 +94,17 @@ export class RateLimiter {
    * @param actualTokens - Actual tokens used (updates estimate)
    */
   release(actualTokens?: number): void {
-    this.activeRequests = Math.max(0, this.activeRequests - 1);
-
-    // Update last request with actual token count if provided
-    if (actualTokens !== undefined && this.requestHistory.length > 0) {
-      const lastRequest = this.requestHistory[this.requestHistory.length - 1];
-      lastRequest.tokens = actualTokens;
+    if (actualTokens !== undefined) {
+      if (!Number.isFinite(actualTokens) || actualTokens < 0) {
+        throw new ReviewError('Actual tokens must be a non-negative number', ErrorCodes.INVALID_CONFIG, {
+          actualTokens
+        });
+      }
     }
+    if (this.activeRequests === 0) return;
+    this.activeRequests = Math.max(0, this.activeRequests - 1);
+    const activeRecord = this.activeHistory.shift();
+    if (actualTokens !== undefined && activeRecord) activeRecord.tokens = actualTokens;
 
     // Wake up next waiting request
     const next = this.waitQueue.shift();
@@ -116,18 +142,15 @@ export class RateLimiter {
    * @returns true if the request can proceed without waiting
    */
   canProceed(estimatedTokens: number = 1000): boolean {
-    // TODO: Implement canProceed check
-    // Steps:
-    // 1. Call pruneOldRecords() to remove stale entries
-    // 2. Check if activeRequests < maxConcurrent
-    // 3. Calculate requestsInWindow (length of requestHistory)
-    // 4. Calculate tokensInWindow (sum of tokens in requestHistory)
-    // 5. Return true if ALL conditions are met:
-    //    - activeRequests < maxConcurrent
-    //    - requestsInWindow < maxRequestsPerMinute
-    //    - tokensInWindow + estimatedTokens <= maxTokensPerMinute
+    this.pruneOldRecords();
+    if (!Number.isFinite(estimatedTokens) || estimatedTokens < 0 ||
+        estimatedTokens > this.config.maxTokensPerMinute || this.activeRequests >= this.config.maxConcurrent) {
+      return false;
+    }
 
-    throw new Error('Not implemented');
+    const tokensInWindow = this.requestHistory.reduce((sum, record) => sum + record.tokens, 0);
+    return this.requestHistory.length < this.config.maxRequestsPerMinute &&
+      tokensInWindow + estimatedTokens <= this.config.maxTokensPerMinute;
   }
 
   /**
@@ -137,11 +160,10 @@ export class RateLimiter {
    * and there's a queued waiter.
    */
   private async waitForSlot(): Promise<void> {
-    // TODO: Implement waitForSlot
-    // Hint: Create a new Promise and add its resolve function to waitQueue
-    // The resolve function will be called by release()
-
-    throw new Error('Not implemented');
+    while (this.activeRequests >= this.config.maxConcurrent) {
+      await new Promise<void>(resolve => this.waitQueue.push(resolve));
+    }
+    this.activeRequests += 1;
   }
 
   /**
@@ -154,21 +176,17 @@ export class RateLimiter {
    * @param estimatedTokens - Estimated tokens for the request
    */
   private async waitForRateLimit(estimatedTokens: number): Promise<void> {
-    // TODO: Implement waitForRateLimit
-    // Steps:
-    // 1. Loop while canProceed(estimatedTokens) returns false
-    // 2. Call pruneOldRecords() to remove expired entries
-    // 3. If requestHistory is empty, break (no need to wait)
-    // 4. Calculate wait time:
-    //    - Get oldest timestamp: requestHistory[0].timestamp
-    //    - Calculate when it expires: oldestTimestamp + 60000 (60 seconds)
-    //    - Wait time = expiration time - now + small buffer (100ms)
-    //    - Use Math.max(100, waitTime) to ensure minimum wait
-    //    - Use Math.min(waitTime, 5000) to cap at 5 seconds
-    // 5. Sleep for the calculated wait time
-    // 6. Loop continues and checks again
+    while (true) {
+      this.pruneOldRecords();
+      const tokensInWindow = this.requestHistory.reduce((sum, record) => sum + record.tokens, 0);
+      if (this.requestHistory.length < this.config.maxRequestsPerMinute &&
+          tokensInWindow + estimatedTokens <= this.config.maxTokensPerMinute) return;
 
-    throw new Error('Not implemented');
+      const oldest = this.requestHistory[0];
+      if (!oldest) return;
+      const untilExpiry = oldest.timestamp + 60_000 - Date.now() + 100;
+      await new Promise(resolve => setTimeout(resolve, Math.min(5_000, Math.max(100, untilExpiry))));
+    }
   }
 
   /**
@@ -178,13 +196,8 @@ export class RateLimiter {
    * count requests in the current 60-second window.
    */
   private pruneOldRecords(): void {
-    // TODO: Implement pruneOldRecords
-    // Steps:
-    // 1. Calculate the cutoff timestamp: Date.now() - 60000
-    // 2. Filter requestHistory to keep only records where timestamp > cutoff
-    // Hint: Use Array.filter()
-
-    throw new Error('Not implemented');
+    const cutoff = Date.now() - 60_000;
+    this.requestHistory = this.requestHistory.filter(record => record.timestamp > cutoff);
   }
 }
 
@@ -193,22 +206,17 @@ export class RateLimiter {
  *
  * This is a convenience function for applying rate limiting to any async operation.
  */
-export function withRateLimit<T>(
+export async function withRateLimit<T>(
   rateLimiter: RateLimiter,
   fn: () => Promise<T>,
   estimatedTokens: number = 1000
 ): Promise<T> {
-  return new Promise(async (resolve, reject) => {
-    try {
-      await rateLimiter.acquire(estimatedTokens);
-      const result = await fn();
-      rateLimiter.release();
-      resolve(result);
-    } catch (error) {
-      rateLimiter.release();
-      reject(error);
-    }
-  });
+  await rateLimiter.acquire(estimatedTokens);
+  try {
+    return await fn();
+  } finally {
+    rateLimiter.release();
+  }
 }
 
 // Global rate limiter instance

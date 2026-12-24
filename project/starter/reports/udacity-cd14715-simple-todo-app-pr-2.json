@@ -1,0 +1,138 @@
+{
+  "pullRequest": {
+    "owner": "udacity",
+    "repo": "cd14715-simple-todo-app",
+    "number": 2
+  },
+  "fileReviews": [
+    {
+      "file": "src/todo.ts",
+      "codeQuality": {
+        "file": "src/todo.ts",
+        "issues": [
+          {
+            "line": 121,
+            "severity": "critical",
+            "category": "security",
+            "description": "searchTodos interpolates the user-controlled keyword directly into a LIKE query, allowing SQL injection.",
+            "suggestion": "Bind the search pattern as a query parameter: `const pattern = `%${keyword}%`; await db.query('SELECT * FROM todos WHERE title LIKE $1 OR description LIKE $1', [pattern]);`."
+          },
+          {
+            "line": 132,
+            "severity": "critical",
+            "category": "security",
+            "description": "searchTodosByStatus concatenates the completed argument into SQL without validation or parameter binding.",
+            "suggestion": "Accept a boolean and use `await db.query('SELECT * FROM todos WHERE completed = $1', [completed]);`."
+          },
+          {
+            "line": 143,
+            "severity": "critical",
+            "category": "security",
+            "description": "getTodosByUser inserts the untrusted userId into a quoted SQL string, allowing injection and potentially bypassing user scoping.",
+            "suggestion": "Use a placeholder for userId: `await db.query('SELECT t.* FROM todos t JOIN user_todos ut ON t.id = ut.todo_id WHERE ut.user_id = $1', [userId]);`."
+          }
+        ],
+        "overallScore": 20,
+        "summary": "All three new query helpers build SQL from caller-controlled strings. Parameterized queries are already used elsewhere in this file, so these are direct, fixable SQL injection vulnerabilities."
+      },
+      "testCoverage": {
+        "file": "src/todo.ts",
+        "hasTests": true,
+        "testFiles": [
+          "src/todo.test.ts"
+        ],
+        "untestedPaths": [
+          {
+            "type": "function",
+            "location": "searchTodos (line 119)",
+            "priority": "critical",
+            "reasoning": "The existing todo test file does not test keyword search or verify that input is bound separately from SQL.",
+            "suggestedTest": "Mock db.query, call with a value such as `x%' OR 1=1 --`, and assert the SQL contains placeholders while the hostile value appears only in the parameters; also assert matching rows are returned."
+          },
+          {
+            "type": "function",
+            "location": "searchTodosByStatus (line 130)",
+            "priority": "critical",
+            "reasoning": "Neither completion-state behavior nor rejection of string-based SQL input is covered.",
+            "suggestedTest": "Test both `true` and `false` values and assert each call uses `completed = $1` with a boolean parameter; pass an injection-shaped value and verify it is never concatenated."
+          },
+          {
+            "type": "function",
+            "location": "getTodosByUser (line 141)",
+            "priority": "critical",
+            "reasoning": "User scoping and injection resistance are untested, despite this query crossing an authorization boundary.",
+            "suggestedTest": "Call with a user ID containing a quote and SQL syntax, then assert the user ID is the sole bound parameter and returned rows are limited to that user's join."
+          },
+          {
+            "type": "edge-case",
+            "location": "searchTodos keyword boundaries (line 119)",
+            "priority": "medium",
+            "reasoning": "Empty input and SQL LIKE wildcard characters may return unexpectedly broad result sets even after injection is fixed.",
+            "suggestedTest": "Specify and test empty-keyword behavior, and test `%`/`_` literals according to the intended search semantics."
+          }
+        ],
+        "coverageEstimate": 0,
+        "summary": "A todo test file exists but only covers input validation, sanitization, and createTodo; none of the added search methods have tests."
+      },
+      "refactorings": {
+        "file": "src/todo.ts",
+        "suggestions": [
+          {
+            "type": "simplify",
+            "location": "searchTodos (line 121)",
+            "impact": "high",
+            "description": "Use one parameterized search pattern for both columns instead of embedding caller input in SQL.",
+            "before": "const query = `SELECT * FROM todos WHERE title LIKE '%${keyword}%' OR description LIKE '%${keyword}%'`;\nconst rows = await db.query(query);",
+            "after": "const pattern = `%${keyword}%`;\nconst rows = await db.query('SELECT * FROM todos WHERE title LIKE $1 OR description LIKE $1', [pattern]);",
+            "benefits": "Closes the injection vulnerability and keeps query structure separate from user input."
+          },
+          {
+            "type": "simplify",
+            "location": "searchTodosByStatus and getTodosByUser (lines 130-145)",
+            "impact": "high",
+            "description": "Use typed inputs and the same parameterized-query convention as the rest of the module.",
+            "before": "const sql = \"SELECT * FROM todos WHERE completed = \" + completed;",
+            "after": "export async function searchTodosByStatus(completed: boolean): Promise<Todo[]> {\n  const rows = await db.query('SELECT * FROM todos WHERE completed = $1', [completed]);\n  return rows as Todo[];\n}",
+            "benefits": "Prevents SQL injection, makes invalid status input unrepresentable in TypeScript, and aligns search helpers with existing safe CRUD methods."
+          }
+        ],
+        "summary": "The most valuable refactoring is consistent parameter binding across all new query methods; it directly addresses the critical findings."
+      }
+    }
+  ],
+  "summary": {
+    "totalFiles": 1,
+    "overallScore": 20,
+    "criticalIssues": 3,
+    "highPriorityTests": 3,
+    "refactoringOpportunities": 2
+  },
+  "recommendations": [
+    {
+      "priority": "critical",
+      "category": "SQL injection",
+      "description": "Replace all caller-input string interpolation/concatenation in the three added queries with bound parameters before merging.",
+      "files": [
+        "src/todo.ts"
+      ]
+    },
+    {
+      "priority": "high",
+      "category": "Security regression tests",
+      "description": "Add adversarial-input tests for searchTodos, searchTodosByStatus, and getTodosByUser that assert inputs are passed as parameters.",
+      "files": [
+        "src/todo.ts",
+        "src/todo.test.ts"
+      ]
+    }
+  ],
+  "metadata": {
+    "analyzedAt": "2026-12-24T06:45:00.000Z",
+    "duration": 0,
+    "agentVersions": {
+      "code-quality-analyzer": "offline PR-diff analysis; SDK credentials unavailable",
+      "test-coverage-analyzer": "offline PR-diff analysis; SDK credentials unavailable",
+      "refactoring-suggester": "offline PR-diff analysis; SDK credentials unavailable"
+    }
+  }
+}

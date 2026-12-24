@@ -149,6 +149,11 @@ npm start <owner> <repo> <pr-number>
 npm run dev -- facebook react 12345
 ```
 
+The CLI writes JSON, Markdown, and HTML reports to `reports/`, named
+`<owner>-<repo>-pr-<number>.<format>`. Configure `ANTHROPIC_MODEL` and either
+`ANTHROPIC_API_KEY` or AWS Bedrock credentials; set `GITHUB_TOKEN` for higher
+GitHub API limits and private repositories.
+
 ### Testing
 
 ```bash
